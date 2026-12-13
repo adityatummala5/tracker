@@ -300,6 +300,7 @@ const api = {
     ui.card.classList.add('open');
   },
   kickAnim() { kickT = 0.3; },
+  leaveMini() { stopMini(); },
 };
 let kickT = 0, snapCam = false;
 function stopMini() {

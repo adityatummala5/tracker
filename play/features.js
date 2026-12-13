@@ -97,6 +97,31 @@ function pond(cfg, ctx) {
   const ripples = [];
   const ui = document.createElement('div'); ui.className = 'mini fishing'; ui.innerHTML = `<div class="mini-title">Fishing</div><div class="mini-msg"></div><div class="meter"><div class="zone"></div><div class="fish">🐟</div></div><div class="catchbar"><i></i></div><div class="mini-keys"></div>`;
   document.getElementById('game').appendChild(ui);
+  const $card = document.createElement('div'); $card.className = 'mini catch-card'; document.getElementById('game').appendChild($card);
+  // Leaderboard beside the pond: biggest catches, the species collection, and recent catches.
+  const $board = document.createElement('div'); $board.className = 'mini fish-board'; document.getElementById('game').appendChild($board);
+  const allSpecies = () => [...FISH, ...(cfg.legendary ? [{ name: cfg.legendary.name, colors: cfg.legendary.colors || ['#5a4a3a', '#c9b48a'], legendary: true }] : [])];
+  const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+  function renderBoard() {
+    const log = store.fishLog || [], fish = store.fish || {};
+    const top = [...log].sort((a, b) => b.lb - a.lb).slice(0, 5);
+    const sp = allSpecies();
+    $board.innerHTML = `<div class="mini-title">Fish log</div>
+      <div class="fb-sub">${log.length} caught · ${Object.keys(fish).length}/${sp.length} species</div>
+      <h5>Biggest catches</h5>
+      ${top.length ? `<ol class="fb-top">${top.map((f, i) => `<li><span class="rk">${i + 1}</span><b>${esc(f.name)}</b><span>${f.lb} lb</span></li>`).join('')}</ol>` : '<p class="fb-empty">Nothing yet. Walk out on the dock and cast!</p>'}
+      <h5>Collection</h5>
+      <div class="fb-grid">${sp.map((f) => { const r = fish[f.name]; return `<div class="fb-sp ${r ? 'got' : ''} ${f.legendary ? 'leg' : ''}" title="${esc(r ? `${f.name}: ${r.n} caught, best ${r.best} lb` : '???')}"><svg viewBox="0 0 120 60" width="48" height="24">${fishSVG(r ? f.colors : ['#3a3f48', '#2b2f36'])}</svg><span>${r ? esc(f.name) : '???'}</span><i>${r ? `×${r.n} · ${r.best} lb` : ''}</i></div>`; }).join('')}</div>
+      ${log.length ? `<h5>Recent</h5><ul class="fb-recent">${log.slice(0, 6).map((f) => `<li><b>${esc(f.name)}</b> ${f.lb} lb <span>${ago(f.at)}</span></li>`).join('')}</ul>` : ''}`;
+  }
+  let boardOn = false;
+  let api__ = null;
+  $card.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fish]'); if (!b) return;
+    $card.classList.remove('on');
+    if (b.dataset.fish === 'leave') { api__?.leaveMini?.(); return; }
+    show('ready'); $msg.textContent = 'Press Space to cast.'; setKeys('<kbd>Space</kbd> cast · <kbd>Esc</kbd> leave');
+  });
   const $msg = ui.querySelector('.mini-msg'), $meter = ui.querySelector('.meter'), $zone = ui.querySelector('.zone'), $fish = ui.querySelector('.fish'), $bar = ui.querySelector('.catchbar i'), $keys = ui.querySelector('.mini-keys');
   const st = { phase: 'idle', t: 0, hold: false, zone: 0.2, zoneV: 0, fish: 0.5, fishT: 0.5, prog: 0.3, sp: null, lb: 0, castT: 0, bob: new THREE.Vector3() };
   store.fish ??= {};
@@ -114,19 +139,21 @@ function pond(cfg, ctx) {
 
   const mini = {
     start(api) {
+      api__ = api;
       api.lockPlayer(spot, Math.atan2(center.x - spot.x, center.z - spot.z));
       api.avatar.armR.add(rod); rod.position.set(0, -0.7, 0.05); rod.rotation.set(0.9, 0, 0); api.avatar.armR.rotation.set(-0.6, 0, -0.15);
       ui.classList.add('on');
       show('ready'); $msg.textContent = 'Press Space to cast.'; setKeys('<kbd>Space</kbd> cast · <kbd>Esc</kbd> leave');
     },
     stop(api) {
-      api.avatar.armR.remove(rod); bobber.visible = false; line.visible = false; ui.classList.remove('on'); show('idle');
+      api.avatar.armR.remove(rod); bobber.visible = false; line.visible = false; ui.classList.remove('on'); $card.classList.remove('on'); show('idle');
     },
     key(api, k, down) {
       const act = k === ' ' || k === 'e' || k === 'enter' || k === 'pointer';
       if (!act) return;
       if (st.phase === 'reel') { st.hold = down; return; }
       if (!down) return;
+      if (st.phase === 'caught') return; // only the button moves on from a catch
       if (st.phase === 'ready' || st.phase === 'done') {
         show('cast'); api.audio.whoosh?.(); $msg.textContent = '';
         const a = Math.random() * Math.PI * 2, r = 0.8 + Math.random() * 2.6;
@@ -185,15 +212,25 @@ function pond(cfg, ctx) {
     },
   };
 
+  if (location.hostname === 'localhost') window.__fishTest = { st, caught: (api) => { st.sp = pickFish(); st.lb = 2.4; caught(api); } };
   function caught(api) {
     const sp = st.sp, rec = (store.fish[sp.name] ||= { n: 0, best: 0 });
     const isNew = rec.n === 0, record = st.lb > rec.best;
-    rec.n++; rec.best = Math.max(rec.best, st.lb); save();
-    show('done'); bobber.visible = line.visible = false;
+    rec.n++; rec.best = Math.max(rec.best, st.lb);
+    (store.fishLog ||= []).unshift({ name: sp.name, lb: st.lb, at: Date.now(), legendary: !!sp.legendary }); store.fishLog.length = Math.min(store.fishLog.length, 200);
+    save(); renderBoard();
+    show('caught'); bobber.visible = line.visible = false;
     api.audio.sfx('pickup', 0.9, sp.legendary ? 0.8 : 1.1);
     api.burst(spot.clone().setY(1.6), sp.legendary ? '#ffd56b' : '#7fd3e8', 30);
-    $msg.innerHTML = `<div class="catch"><svg viewBox="0 0 120 60" width="120" height="60">${fishSVG(sp.colors)}</svg><div><b>${esc(sp.name)}</b> · ${st.lb} lb${isNew ? ' <span class="new">New species!</span>' : record ? ' <span class="new">Personal best!</span>' : ''}<span>${esc(sp.blurb)}</span></div></div>`;
-    setKeys(`<kbd>Space</kbd> cast again · <kbd>Esc</kbd> leave · ${Object.keys(store.fish).length}/${FISH.length + (cfg.legendary ? 1 : 0)} species caught`);
+    $msg.textContent = '';
+    const total = FISH.length + (cfg.legendary ? 1 : 0);
+    $card.innerHTML = `<div class="kick">${sp.legendary ? 'Legendary catch!' : 'You caught a fish!'}</div>
+      <svg viewBox="0 0 120 60" width="240" height="120">${fishSVG(sp.colors)}</svg>
+      <h3>${esc(sp.name)}</h3><div class="lb">${st.lb} lb${isNew ? ' <span class="new">New species!</span>' : record ? ' <span class="new">Personal best!</span>' : ''}</div>
+      <p>${esc(sp.blurb)}</p><div class="tally">${Object.keys(store.fish).length}/${total} species caught · ${rec.n} ${esc(sp.name)} so far</div>
+      <div class="btns"><button class="btn" data-fish="again">Keep fishing</button><button class="btn ghost" data-fish="leave">Done</button></div>`;
+    $card.classList.add('on');
+    setKeys('<kbd>Esc</kbd> leave');
   }
 
   function ripple(at) {
@@ -208,7 +245,11 @@ function pond(cfg, ctx) {
     kind: 'pond', pos: spot, range: 2.2, pond: { x: center.x, z: center.z, r: R },
     prompt: () => `Fish at <b>${esc(cfg.label || 'the pond')}</b>`,
     interact: (api) => api.startMini(mini),
-    update(dt, t) { if (st.phase === 'idle') updateRipples(dt); },
+    update(dt, t, api) {
+      if (st.phase === 'idle') updateRipples(dt);
+      const near = st.phase !== 'idle' || Math.hypot(api.player.pos.x - center.x, api.player.pos.z - center.z) < R + 9;
+      if (near !== boardOn) { boardOn = near; if (near) renderBoard(); $board.classList.toggle('on', near); }
+    },
     mini,
   };
 }
@@ -265,21 +306,36 @@ function soccer(cfg, ctx) {
   store.goals ??= 0;
   const feature = {
     kind: 'soccer', pos: B.p, range: 1.7,
-    prompt: () => 'Kick the <b>ball</b>',
+    prompt: () => 'Kick the <b>ball</b> · run into it to dribble',
     interact(api) {
-      const yaw = api.player.yaw;
-      B.v.set(Math.sin(yaw) * 13, 4.2, Math.cos(yaw) * 13);
+      const pl = api.player;
+      // kick along the line from the player through the ball (or the way he faces, if right on top of it)
+      let dx = B.p.x - pl.pos.x, dz = B.p.z - pl.pos.z, d = Math.hypot(dx, dz);
+      if (d < 0.25) { dx = Math.sin(pl.yaw); dz = Math.cos(pl.yaw); d = 1; }
+      const fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
+      let kx = dx / d * 0.6 + fx * 0.4, kz = dz / d * 0.6 + fz * 0.4; const kl = Math.hypot(kx, kz) || 1; kx /= kl; kz /= kl;
+      const power = 13 + Math.min(5, Math.hypot(pl.vel.x, pl.vel.z));
+      B.v.set(kx * power, 4.5, kz * power);
+      B.p.x = pl.pos.x + kx * 0.9; B.p.z = pl.pos.z + kz * 0.9; B.p.y = Math.max(B.p.y, 0.3);
+      B.noTouch = 0.45;
+      pl.yaw = Math.atan2(kx, kz);
       api.audio.kick?.(); api.kickAnim?.();
     },
     update(dt, t, api) {
       if (B.resetIn > 0) { B.resetIn -= dt; if (B.resetIn <= 0) { B.p.copy(home); B.v.set(0, 0, 0); } }
       // player dribble
       const pl = api.player, dx = B.p.x - pl.pos.x, dz = B.p.z - pl.pos.z, d = Math.hypot(dx, dz);
-      if (d < 0.62 && B.p.y < 0.9 + pl.pos.y) {
+      B.noTouch = Math.max(0, (B.noTouch || 0) - dt);
+      if (B.noTouch <= 0 && d < 0.65 && B.p.y < 0.9 + pl.pos.y) {
+        // running into the ball nudges it ahead (a dribble); a header if he jumps into it
         const nx = dx / (d || 1), nz = dz / (d || 1);
-        const sp = Math.max(1.5, Math.hypot(pl.vel.x, pl.vel.z) * 1.35);
-        B.v.x = nx * sp + pl.vel.x * 0.3; B.v.z = nz * sp + pl.vel.z * 0.3; if (pl.vy > 1) B.v.y = 4.5;
-        B.p.x = pl.pos.x + nx * 0.62; B.p.z = pl.pos.z + nz * 0.62;
+        const into = Math.max(0, pl.vel.x * nx + pl.vel.z * nz);
+        const sp = Math.max(2.2, into * 1.5);
+        const vn = B.v.x * nx + B.v.z * nz;
+        if (vn < sp) { B.v.x += (sp - vn) * nx; B.v.z += (sp - vn) * nz; }
+        if (pl.vy > 1) { B.v.y = 6; B.v.x += nx * 4; B.v.z += nz * 4; }
+        B.p.x = pl.pos.x + nx * 0.65; B.p.z = pl.pos.z + nz * 0.65;
+        if (into > 3 && Math.random() < 0.15) api.audio.thock?.(0.3);
       }
       // physics
       B.v.y -= 9.8 * dt;
