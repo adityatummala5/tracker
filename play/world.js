@@ -2,98 +2,19 @@
 // All shapes are made in code as flat-shaded low-poly geometry with vertex colors.
 import * as THREE from './vendor/three.module.min.js';
 
-// ---------- small helpers ----------
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
-
-export function rng(seed) {
-  let t = seed >>> 0;
-  return () => {
-    t += 0x6d2b79f5;
-    let r = Math.imul(t ^ (t >>> 15), 1 | t);
-    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function hash2(x, y) { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
-export function noise(x, y) {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-
-function mat4(x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx) {
-  return _m.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s.set(sx, sy, sz)).clone();
-}
-
-/** Collects colored parts and merges them into one flat-shaded geometry. */
-class Builder {
-  constructor() { this.parts = []; }
-  add(geo, color, x = 0, y = 0, z = 0, o = {}) {
-    const s = o.s ?? 1;
-    const m = o.m || mat4(x, y, z, o.rx || 0, o.ry || 0, o.rz || 0, ...(Array.isArray(s) ? s : [s, s, s]));
-    let g = geo.index ? geo.toNonIndexed() : geo.clone();
-    g.applyMatrix4(m);
-    const n = g.attributes.position.count, col = new Float32Array(n * 3);
-    _c.set(color);
-    const jitter = o.jitter || 0;
-    for (let i = 0; i < n; i += 3) {
-      const k = 1 + (jitter ? (hash2(i * 0.37 + x, z + i * 0.11) - 0.5) * jitter : 0);
-      for (let j = 0; j < 3 && i + j < n; j++) { col[(i + j) * 3] = _c.r * k; col[(i + j) * 3 + 1] = _c.g * k; col[(i + j) * 3 + 2] = _c.b * k; }
-    }
-    const out = new THREE.BufferGeometry();
-    out.setAttribute('position', g.attributes.position);
-    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    this.parts.push(out);
-    return this;
-  }
-  geometry() {
-    let n = 0;
-    for (const p of this.parts) n += p.attributes.position.count;
-    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
-    let o = 0;
-    for (const p of this.parts) { pos.set(p.attributes.position.array, o * 3); col.set(p.attributes.color.array, o * 3); o += p.attributes.position.count; }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    return g;
-  }
-  mesh(material, { cast = true, receive = true } = {}) {
-    const m = new THREE.Mesh(this.geometry(), material);
-    m.castShadow = cast; m.receiveShadow = receive;
-    return m;
-  }
-}
-
-export const shared = {
-  time: { value: 0 },
-  flat: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 }),
-};
-
-function swayMaterial(strength = 0.12) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.uTime = shared.time;
-    sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      #ifdef USE_INSTANCING
-        vec2 ip = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
-      #else
-        vec2 ip = vec2(0.0);
-      #endif
-      float sw = (sin(uTime * 1.7 + ip.x * 0.31 + ip.y * 0.23) + 0.5 * sin(uTime * 2.9 + ip.x * 0.9)) * ${strength.toFixed(3)} * max(position.y, 0.0);
-      transformed.x += sw; transformed.z += sw * 0.6;`);
-  };
-  return m;
-}
+import { rng, noise, hash2, mat4, Builder, shared, swayMaterial } from './geo.js';
+import { buildFeature, FOOTPRINT, takeFeatureLabels } from './features.js';
+import { buildLandmarks } from './landmarks.js';
+import { spawnCreatures } from './creatures.js';
+export { shared };
+const _c = new THREE.Color();
 
 // ---------- themes ----------
 export const THEME = {
   prairie: {
     skyTop: '#5d8fd6', skyHorizon: '#f7c98c', skyBottom: '#e8b77a', fog: '#efc493', fogNear: 45, fogFar: 230,
     sun: '#ffd9a0', sunI: 2.6, sunPos: [-60, 34, -40], hemiSky: '#ffe2b8', hemiGround: '#8a6a30', hemiI: 1.1,
-    groundA: '#c9a347', groundB: '#9f8a3c', path: '#b38b5d', pathEdge: '#8f6d45', stone: '#d8c9a8', hills: '#b28b4f', tone: 'aces', exposure: 1.0, hillH: 0.3,
+    groundA: '#c9a347', groundB: '#9f8a3c', path: '#b38b5d', pathEdge: '#8f6d45', stone: '#d8c9a8', hills: '#b28b4f', tone: 'aces', exposure: 1.0, hillH: 0.12,
     particles: 'motes', accent: '#ffb547',
   },
   campus: {
@@ -109,7 +30,7 @@ export const THEME = {
     particles: 'fireflies', accent: '#9be36b',
   },
   savanna: {
-    skyTop: '#4f6fb0', skyHorizon: '#ffb16a', skyBottom: '#f09a5c', fog: '#f3a46b', fogNear: 50, fogFar: 240,
+    skyTop: '#4f6fb0', skyHorizon: '#ffb16a', skyBottom: '#f09a5c', fog: '#f3a46b', fogNear: 75, fogFar: 240,
     sun: '#ffc27a', sunI: 2.8, sunPos: [70, 18, -50], hemiSky: '#ffcf9a', hemiGround: '#7a4f25', hemiI: 1.0,
     groundA: '#c69a4c', groundB: '#a7783a', path: '#b9784a', pathEdge: '#8e5733', stone: '#c9a27c', hills: '#7d5a3c', tone: 'aces', exposure: 1.0, hillH: 0.4,
     particles: 'dust', accent: '#ff9a3d',
@@ -134,6 +55,8 @@ export const KIND = {
   extracurricular: { color: '#6be3a4', name: 'Extracurricular' },
   events: { color: '#7fb2ff', name: 'Events' },
   library: { color: '#ffd28a', name: 'Library' },
+  podium: { color: '#7fb2ff', name: 'Talks' },
+  project: { color: '#ffd56b', name: 'Project' },
 };
 
 // ---------- the chapter ----------
@@ -146,7 +69,10 @@ export function buildWorld(chapter, { visited, collected }) {
   const N = chapter.stations.length;
 
   // Path: a wobbly closed loop sized to the number of stations.
-  const R0 = Math.max(N < 3 ? 12 : 16, (N * 10.5) / (Math.PI * 2));
+  // Projects get more room along the path than other stops.
+  const gapOf = (st) => (st.kind === 'project' ? 12 : 8.5);
+  const pathLen = chapter.stations.reduce((n, st) => n + gapOf(st), 0) + 8;
+  const R0 = Math.max(N < 3 ? 12 : 16, pathLen / (Math.PI * 2));
   const phase = R() * Math.PI * 2;
   const pts = [];
   for (let i = 0; i < 24; i++) {
@@ -156,7 +82,11 @@ export function buildWorld(chapter, { visited, collected }) {
   }
   const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
   const samples = curve.getSpacedPoints(400);
-  const playR = R0 * 1.2 + 24; // walkable radius
+  // Room for the chapter's playable places (pond, fields, courts) in a band outside the loop.
+  const feats = (chapter.features || []).filter((f) => FOOTPRINT[f.type]);
+  const bandIn = R0 * 1.2 + 9;
+  const bandOut = feats.length ? bandIn + 2 * Math.max(...feats.map((f) => FOOTPRINT[f.type])) + 3 : 0;
+  const playR = Math.max(R0 * 1.2 + 24, bandOut + 3); // walkable radius
   const worldR = playR + 140;
 
   const distToPath = (x, z) => {
@@ -182,6 +112,7 @@ export function buildWorld(chapter, { visited, collected }) {
   group.add(sky);
 
   // Ground: flat where you walk, rising into hills beyond.
+  const riverCut = (chapter.landmarks || []).some((l) => l.type === 'river');
   {
     const size = worldR * 2, seg = 110;
     const g = new THREE.PlaneGeometry(size, size, seg, seg);
@@ -192,7 +123,8 @@ export function buildWorld(chapter, { visited, collected }) {
       const x = p.getX(i), z = p.getZ(i), d = Math.hypot(x, z);
       const edge = THREE.MathUtils.smoothstep(d, playR - 4, playR + 40);
       const y = edge * (6 + 28 * noise(x * 0.025, z * 0.025)) * (T.hillH ?? 1) + (noise(x * 0.2, z * 0.2) - 0.5) * (0.06 + edge * 0.5);
-      p.setY(i, y);
+      // a river landmark cuts a channel through the hills beyond the edge
+      if (riverCut && d > playR - 1 && Math.abs(Math.atan2(z, x)) < 0.66) p.setY(i, Math.min(y, -0.4)); else p.setY(i, y);
       tmp.copy(a).lerp(b, noise(x * 0.07 + 3, z * 0.07)).lerp(h, edge * 0.85);
       col.set([tmp.r, tmp.g, tmp.b], i * 3);
     }
@@ -231,17 +163,20 @@ export function buildWorld(chapter, { visited, collected }) {
   // Stations along the path, alternating sides.
   const stations = [];
   const spawnU = 0.015;
+  let acc = 4;
   chapter.stations.forEach((st, i) => {
-    const u = (i + 0.7) / (N + 0.6);
+    acc += gapOf(st) / 2;
+    const u = acc / pathLen;
+    acc += gapOf(st) / 2;
     const p = curve.getPointAt(u), t = curve.getTangentAt(u);
     const side = i % 2 ? 1 : -1;
     const nrm = new THREE.Vector3(-t.z, 0, t.x).multiplyScalar(side);
-    const pos = p.clone().addScaledVector(nrm, 4.2);
+    const pos = p.clone().addScaledVector(nrm, st.kind === 'project' ? 5.2 : 4.2);
     const obj = buildStation(st, T, visited.has(st.id));
     obj.group.position.copy(pos);
     obj.group.rotation.y = Math.atan2(-nrm.x, -nrm.z); // face the path
     group.add(obj.group);
-    colliders.push({ x: pos.x, z: pos.z, r: 1.35 });
+    colliders.push({ x: pos.x, z: pos.z, r: st.kind === 'project' ? 2.1 : 1.35 });
     stations.push({ ...obj, data: st, pos, u });
   });
 
@@ -259,7 +194,8 @@ export function buildWorld(chapter, { visited, collected }) {
   }
 
   // Keep-out test for scenery.
-  const reserved = [...stations.map((s) => ({ x: s.pos.x, z: s.pos.z, r: 4 })), { x: gate.group.position.x, z: gate.group.position.z, r: 5 }];
+  const reserved = [...stations.map((s) => ({ x: s.pos.x, z: s.pos.z, r: s.data.kind === 'project' ? 5 : 4 })), { x: gate.group.position.x, z: gate.group.position.z, r: 5 }];
+  const flat = []; // areas kept clear of grass (fields, courts)
   const clear = (x, z, r, pathGap = 3.2) => distToPath(x, z) > pathGap + r && reserved.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r);
   const reserve = (x, z, r, collide = true) => { reserved.push({ x, z, r }); if (collide) colliders.push({ x, z, r: r * 0.8 }); };
   const ring = (rMin, rMax) => { const a = R() * Math.PI * 2, r = rMin + R() * (rMax - rMin); return [Math.cos(a) * r, Math.sin(a) * r, a]; };
@@ -267,6 +203,27 @@ export function buildWorld(chapter, { visited, collected }) {
     for (let i = 0; i < tries; i++) { const [x, z, a] = ring(rMin, rMax); if (clear(x, z, rad, gap)) return [x, z, a]; }
     return null;
   };
+
+  // Playable places, spread around the band outside the loop.
+  const features = [], constraints = [];
+  {
+    const placed = [];
+    const fctx = { group, colliders, constraints, T };
+    const start = R() * Math.PI * 2;
+    feats.forEach((f, i) => {
+      const fr = FOOTPRINT[f.type];
+      for (let k = 0; k < 48; k++) {
+        const a = start + (i / feats.length) * Math.PI * 2 + k * 0.13 * (k % 2 ? 1 : -1);
+        const r = bandIn + fr + (k % 3) * 0.5;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (placed.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + fr + 2)) continue;
+        if (reserved.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + fr)) continue;
+        const ft = buildFeature(f, fctx, x, z, a);
+        if (ft) { features.push(ft); placed.push({ x, z, r: fr }); reserved.push({ x, z, r: fr + 1 }); flat.push({ x, z, r: fr + 0.5 }); }
+        break;
+      }
+    });
+  }
 
   // Honors: medals hidden among the scenery, off the path.
   const honors = [];
@@ -287,8 +244,19 @@ export function buildWorld(chapter, { visited, collected }) {
   });
 
   // Theme scenery.
-  const ctx = { group, T, R, R0, playR, worldR, clear, reserve, tryPlace, ring, update, colliders, curve, distToPath };
+  // Real-place landmarks from the chapter's config.
+  const lm = buildLandmarks(chapter.landmarks, { group, colliders, reserve, R, playR });
+  for (const f of lm.update) update.push(f);
+  const ctx = { group, T, R, R0, playR, worldR, clear, reserve, tryPlace, ring, update, colliders, curve, distToPath, flat, has: (t) => lm.types.has(t), lmAngles: lm.angles };
   SCENERY[chapter.theme]?.(ctx);
+
+  // Animals.
+  const pondF = features.find((f) => f.pond);
+  const creatures = spawnCreatures(chapter.theme, {
+    R, playR: playR - 2, pond: pondF?.pond,
+    clearSpot: (r) => { for (let k = 0; k < 40; k++) { const [x, z] = ring(6, playR - 4); if (clear(x, z, r, 2.5)) return [x, z]; } return null; },
+  });
+  group.add(creatures.group);
 
   // Lights.
   const hemi = new THREE.HemisphereLight(T.hemiSky, T.hemiGround, T.hemiI);
@@ -310,7 +278,7 @@ export function buildWorld(chapter, { visited, collected }) {
   const spawn = curve.getPointAt(spawnU);
   const fwd = stations[0] ? stations[0].pos.clone().sub(spawn) : curve.getTangentAt(spawnU);
   return {
-    group, T, stations, honors, gate, colliders, update, playR,
+    group, T, stations, honors, gate, colliders, update, playR, features, constraints, creatures, labels: takeFeatureLabels(),
     spawn: new THREE.Vector3(spawn.x, 0, spawn.z), spawnYaw: Math.atan2(fwd.x, fwd.z),
     followSun(p) { sun.position.copy(p).add(sunOffset); sun.target.position.copy(p); },
     fog: new THREE.Fog(T.fog, T.fogNear, T.fogFar),
@@ -414,6 +382,12 @@ function iconGeometry(kind) {
       b.add(new THREE.ExtrudeGeometry(sh, { depth: 0.22, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 1 }), c, 0, 0, -0.11);
       break;
     }
+    case 'podium':
+      b.add(new THREE.CapsuleGeometry(0.2, 0.3, 4, 10), '#3a3f4a', 0, 0.4, 0);
+      b.add(new THREE.CylinderGeometry(0.06, 0.06, 0.6, 6), '#9aa3ad', 0, -0.1, 0);
+      b.add(new THREE.TorusGeometry(0.26, 0.03, 4, 12, Math.PI), '#9aa3ad', 0, 0.3, 0, { rz: Math.PI });
+      b.add(new THREE.CylinderGeometry(0.3, 0.34, 0.08, 10), '#3a3f4a', 0, -0.42, 0);
+      break;
     case 'library':
       b.add(new THREE.BoxGeometry(0.75, 0.06, 1.0), '#fff7e6', -0.38, 0.05, 0, { rz: 0.22 });
       b.add(new THREE.BoxGeometry(0.75, 0.06, 1.0), '#fff7e6', 0.38, 0.05, 0, { rz: -0.22 });
@@ -427,7 +401,147 @@ function iconGeometry(kind) {
   return b.geometry();
 }
 
+// ---------- project exhibits ----------
+export const STAGE = {
+  published: { label: 'Published', color: '#4fbf73' }, accepted: { label: 'Accepted', color: '#3fb8a8' },
+  revision: { label: 'Revise & resubmit', color: '#f29b4b' }, submitted: { label: 'Under review', color: '#f2c14e' },
+  in_progress: { label: 'In progress', color: '#5ea8e5' }, isef: { label: 'ISEF finalist', color: '#c58bff' },
+};
+const PROJECT_COLOR = '#ffd56b';
+
+function wrap(g, text, maxW, maxLines) {
+  const words = String(text).split(/\s+/), lines = [];
+  let cur = '';
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (g.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s+\S*$/, '') + '…'; }
+  return lines;
+}
+
+function posterTexture(st) {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 680;
+  const g = c.getContext('2d');
+  const stage = STAGE[st.stage] || STAGE.in_progress;
+  g.fillStyle = '#fbf6ec'; g.fillRect(0, 0, 1024, 680);
+  g.fillStyle = stage.color; g.fillRect(0, 0, 1024, 22);
+  g.fillStyle = '#8a6a3a'; g.font = '700 30px "Space Mono", monospace';
+  g.fillText(['RESEARCH PROJECT', st.year].filter(Boolean).join('  ·  '), 56, 86);
+  // stage chip
+  g.font = '700 26px "Space Mono", monospace';
+  const chip = stage.label.toUpperCase(), cw = g.measureText(chip).width + 36;
+  g.fillStyle = stage.color; roundRect(g, 1024 - 56 - cw, 52, cw, 48, 24); g.fill();
+  g.fillStyle = '#1b1610'; g.fillText(chip, 1024 - 56 - cw + 18, 86);
+  // title
+  g.fillStyle = '#1f1a14';
+  let size = 64, lines;
+  for (;;) { g.font = `400 ${size}px "DM Serif Display", Georgia, serif`; lines = wrap(g, st.title, 912, 5); if (lines.length <= 4 || size <= 44) break; size -= 4; }
+  lines.forEach((l, i) => g.fillText(l, 56, 180 + i * size * 1.12));
+  // venue
+  g.fillStyle = '#6f6352'; g.font = '400 28px "Space Mono", monospace';
+  wrap(g, st.venue || '', 912, 2).forEach((l, i) => g.fillText(l, 56, 600 + i * 36 - (st.venue && g.measureText(st.venue).width > 912 ? 36 : 0)));
+  if (st.awards?.length) { g.fillStyle = '#b8862a'; g.font = '700 26px "Space Mono", monospace'; g.fillText(`★ ${st.awards.length} award${st.awards.length > 1 ? 's' : ''}`, 56, 540); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+function topicIcon(topic) {
+  const b = new Builder();
+  switch (topic) {
+    case 'brain':
+      for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; b.add(new THREE.IcosahedronGeometry(0.34, 0), i % 2 ? '#f29bb0' : '#e8829c', Math.cos(a) * 0.32, 0.1 + Math.sin(i * 1.7) * 0.15, Math.sin(a) * 0.22, { jitter: 0.15 }); }
+      b.add(new THREE.CylinderGeometry(0.1, 0.14, 0.5, 6), '#e8829c', 0, -0.45, -0.05);
+      b.add(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 4), '#9aa3ad', 0.5, -0.3, 0, { rz: 0.5 });
+      break;
+    case 'virus':
+      b.add(new THREE.IcosahedronGeometry(0.45, 1), '#7fd36b', 0, 0, 0);
+      for (let i = 0; i < 14; i++) { const v = new THREE.Vector3().randomDirection(); const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), v, new THREE.Vector3(0, 1, 0)); const p = v.clone().multiplyScalar(0.58); b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.26, 4), '#5aa34a', 0, 0, 0, { m: new THREE.Matrix4().makeTranslation(p.x, p.y, p.z).multiply(m).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)) }); b.add(new THREE.SphereGeometry(0.07, 5, 4), '#e8f27a', v.x * 0.72, v.y * 0.72, v.z * 0.72); }
+      break;
+    case 'heart': {
+      const sh = new THREE.Shape();
+      sh.moveTo(0, -0.55); sh.bezierCurveTo(-0.15, -0.35, -0.65, -0.1, -0.6, 0.25); sh.bezierCurveTo(-0.55, 0.6, -0.1, 0.65, 0, 0.3);
+      sh.bezierCurveTo(0.1, 0.65, 0.55, 0.6, 0.6, 0.25); sh.bezierCurveTo(0.65, -0.1, 0.15, -0.35, 0, -0.55);
+      b.add(new THREE.ExtrudeGeometry(sh, { depth: 0.3, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.06, bevelSegments: 1, curveSegments: 6 }), '#e04858', 0, 0, -0.15);
+      b.add(new THREE.BoxGeometry(0.9, 0.06, 0.06), '#ffffff', 0, 0.05, 0.25); b.add(new THREE.BoxGeometry(0.06, 0.4, 0.06), '#ffffff', -0.05, 0.12, 0.25, { rz: 0.4 }); b.add(new THREE.BoxGeometry(0.06, 0.4, 0.06), '#ffffff', 0.1, 0.0, 0.25, { rz: -0.4 });
+      break;
+    }
+    case 'ai':
+      b.add(new THREE.BoxGeometry(0.8, 0.8, 0.16), '#2b3446', 0, 0, 0); b.add(new THREE.BoxGeometry(0.46, 0.46, 0.18), '#5ec8e5', 0, 0, 0);
+      for (let i = 0; i < 4; i++) for (const s of [-1, 1]) { b.add(new THREE.BoxGeometry(0.06, 0.2, 0.06), '#d9dde6', -0.27 + i * 0.18, s * 0.5, 0); b.add(new THREE.BoxGeometry(0.2, 0.06, 0.06), '#d9dde6', s * 0.5, -0.27 + i * 0.18, 0); }
+      break;
+    case 'pill':
+      b.add(new THREE.CapsuleGeometry(0.22, 0.45, 4, 10), '#ff7a6b', 0, 0.22, 0, { rz: 0.6, m: new THREE.Matrix4().makeRotationZ(0.6).multiply(new THREE.Matrix4().makeTranslation(0, 0.22, 0)) });
+      b.add(new THREE.CapsuleGeometry(0.221, 0.45, 4, 10), '#fff4e6', 0, -0.22, 0, { m: new THREE.Matrix4().makeRotationZ(0.6).multiply(new THREE.Matrix4().makeTranslation(0, -0.22, 0)) });
+      break;
+    case 'chart':
+      b.add(new THREE.BoxGeometry(1.0, 0.06, 0.3), '#d9dde6', 0, -0.45, 0);
+      [0.35, 0.6, 0.45, 0.85].forEach((h, i) => b.add(new THREE.BoxGeometry(0.18, h, 0.22), ['#5ec8e5', '#6be3a4', '#f2c14e', '#ff8c42'][i], -0.33 + i * 0.22, -0.42 + h / 2, 0));
+      break;
+    case 'speech':
+      b.add(new THREE.BoxGeometry(1.0, 0.65, 0.18), '#a98bff', 0, 0.1, 0); b.add(new THREE.ConeGeometry(0.14, 0.3, 3), '#a98bff', -0.25, -0.32, 0, { rz: Math.PI });
+      for (let i = 0; i < 3; i++) b.add(new THREE.SphereGeometry(0.07, 6, 4), '#ffffff', -0.25 + i * 0.25, 0.1, 0.1);
+      break;
+    case 'dna':
+      for (let i = 0; i < 10; i++) { const a = i * 0.7, y = -0.6 + i * 0.13; b.add(new THREE.SphereGeometry(0.07, 6, 4), '#ff7aa8', Math.cos(a) * 0.3, y, Math.sin(a) * 0.3); b.add(new THREE.SphereGeometry(0.07, 6, 4), '#5ec8e5', -Math.cos(a) * 0.3, y, -Math.sin(a) * 0.3); b.add(new THREE.CylinderGeometry(0.02, 0.02, 0.6, 4), '#eeeeee', 0, y, 0, { rz: Math.PI / 2, ry: -a }); }
+      break;
+    case 'wafer':
+      ['#9aa3ad', '#f2c14e', '#5ec8e5', '#c58bff'].forEach((c, i) => b.add(new THREE.CylinderGeometry(0.5 - i * 0.04, 0.5 - i * 0.04, 0.08, 20), c, 0, -0.2 + i * 0.12, 0));
+      b.add(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 5), '#d9dde6', 0, 0.3, 0);
+      break;
+    case 'globe':
+      b.add(new THREE.IcosahedronGeometry(0.5, 1), '#4f8fd6', 0, 0, 0);
+      for (let i = 0; i < 6; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(0.42); b.add(new THREE.IcosahedronGeometry(0.17, 0), '#6be3a4', v.x, v.y, v.z); }
+      break;
+    default:
+      return iconGeometry('research');
+  }
+  return b.geometry();
+}
+
+function buildExhibit(st, T, isVisited) {
+  const stage = STAGE[st.stage] || STAGE.in_progress;
+  const group = new THREE.Group();
+  const base = new Builder();
+  base.add(new THREE.CylinderGeometry(2.0, 2.25, 0.4, 8), T.stone, 0, 0.2, 0, { jitter: 0.1 });
+  base.add(new THREE.CylinderGeometry(1.75, 1.85, 0.2, 8), '#3a3440', 0, 0.5, 0);
+  base.add(new THREE.CylinderGeometry(1.8, 1.8, 0.05, 8), PROJECT_COLOR, 0, 0.62, 0);
+  for (const x of [-1.25, 1.25]) base.add(new THREE.BoxGeometry(0.12, 2.9, 0.12), '#2b2730', x, 2.05, -0.35);
+  base.add(new THREE.BoxGeometry(2.86, 1.92, 0.1), '#2b2730', 0, 2.42, -0.4);
+  group.add(base.mesh(shared.flat));
+  const poster = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.79), new THREE.MeshStandardMaterial({ map: posterTexture(st), roughness: 0.75, emissive: '#ffffff', emissiveIntensity: 0.12, emissiveMap: null }));
+  poster.material.emissiveMap = poster.material.map;
+  poster.position.set(0, 2.42, -0.34);
+  group.add(poster);
+  const iconMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0, emissive: new THREE.Color(PROJECT_COLOR), emissiveIntensity: 0.15 });
+  const icon = new THREE.Mesh(topicIcon(st.topic), iconMat);
+  icon.scale.setScalar(1.25);
+  icon.position.y = 4.15;
+  icon.castShadow = true;
+  group.add(icon);
+  const ringMat = new THREE.MeshBasicMaterial({ color: isVisited ? '#ffd56b' : stage.color, transparent: true, opacity: 0.6, depthWrite: false });
+  const ringMesh = new THREE.Mesh(new THREE.RingGeometry(2.55, 2.85, 48), ringMat);
+  ringMesh.rotation.x = -Math.PI / 2; ringMesh.position.y = 0.09;
+  group.add(ringMesh);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.4, 6, 16, 1, true), new THREE.MeshBasicMaterial({ color: PROJECT_COLOR, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+  beam.position.y = 3.6; group.add(beam);
+  const sub = () => (visitedNow ? '✓ ' : '') + 'Project · ' + stage.label;
+  let visitedNow = isVisited;
+  const label = makeLabel(st.label, sub(), isVisited ? '#ffd56b' : PROJECT_COLOR, 1.15);
+  label.position.y = 5.1;
+  group.add(label);
+  return {
+    group, icon, ring: ringMesh, label, big: true, iconY: 4.15,
+    setVisited(v) {
+      visitedNow = v; ringMat.color.set(v ? '#ffd56b' : stage.color);
+      label.material.map.dispose(); label.material.map = labelTexture(st.label, sub(), '#ffd56b'); label.material.needsUpdate = true;
+    },
+  };
+}
+
 function buildStation(st, T, isVisited) {
+  if (st.kind === 'project') return buildExhibit(st, T, isVisited);
   const K = KIND[st.kind] || KIND.leadership;
   const group = new THREE.Group();
   const base = new Builder();
@@ -587,7 +701,7 @@ function grassField(ctx, count, colors, h = 0.9, w = 0.07, rMax) {
   const t = [];
   for (let i = 0; i < count * 2 && t.length < count; i++) {
     const [x, z] = ctx.ring(2, rMax || ctx.playR + 10);
-    if (ctx.distToPath(x, z) > 2.6) t.push([x, 0, z, ctx.R() * 6, 0.7 + ctx.R() * 0.7]);
+    if (ctx.distToPath(x, z) > 2.6 && !ctx.flat.some((o) => Math.hypot(o.x - x, o.z - z) < o.r)) t.push([x, 0, z, ctx.R() * 6, 0.7 + ctx.R() * 0.7]);
   }
   ctx.group.add(instanced(b.geometry(), swayMaterial(0.14), t, { cast: false, tint: true }));
 }
@@ -637,19 +751,21 @@ const SCENERY = {
       b.add(new THREE.BoxGeometry(11, 0.5, 0.4), '#8a8577', 0, 15.2, 1.8);
       const m = b.mesh(shared.flat); m.position.set(x, 0, z); m.rotation.y = -a; group.add(m); ctx.reserve(x, z, 6);
     }
-    // Windmill in the middle of the loop
+    // Windmill in the middle of the loop (or off to the side when a landmark stands there)
+    const wm = ctx.has('campanile') ? (ctx.tryPlace(ctx.R0 * 0.35, ctx.R0 * 0.75, 1.5, 60, 4) || [ctx.R0 * 0.5, 0]) : [0, 0];
     {
+      const wg = new THREE.Group(); wg.position.set(wm[0], 0, wm[1]); group.add(wg);
       const b = new Builder();
       b.add(new THREE.CylinderGeometry(0.25, 0.9, 9, 4), '#b9b4a8', 0, 4.5, 0, { ry: Math.PI / 4 });
       b.add(new THREE.BoxGeometry(0.8, 0.8, 1.4), '#7a756b', 0, 9.2, 0.2);
-      group.add(b.mesh(shared.flat));
+      wg.add(b.mesh(shared.flat));
       const rotor = new Builder();
       for (let i = 0; i < 12; i++) rotor.add(new THREE.BoxGeometry(0.28, 2.2, 0.05), '#e9e4d6', 0, 1.3, 0, { m: new THREE.Matrix4().makeRotationZ((i / 12) * Math.PI * 2).multiply(mat4(0, 1.3, 0, 0, 0.3, 0)) });
       rotor.add(new THREE.CylinderGeometry(0.2, 0.2, 0.3, 8), '#555', 0, 0, 0, { rx: Math.PI / 2 });
-      const rm = rotor.mesh(shared.flat); rm.position.set(0, 9.2, 1.0); group.add(rm);
-      const tail = new Builder(); tail.add(new THREE.BoxGeometry(0.05, 1.2, 2.2), '#c94a3a', 0, 0, -1.6); const tm = tail.mesh(shared.flat); tm.position.set(0, 9.3, 0); group.add(tm);
+      const rm = rotor.mesh(shared.flat); rm.position.set(0, 9.2, 1.0); wg.add(rm);
+      const tail = new Builder(); tail.add(new THREE.BoxGeometry(0.05, 1.2, 2.2), '#c94a3a', 0, 0, -1.6); const tm = tail.mesh(shared.flat); tm.position.set(0, 9.3, 0); wg.add(tm);
       ctx.update.push((dt) => { rm.rotation.z -= dt * 1.4; });
-      ctx.reserve(0, 0, 1.2);
+      ctx.reserve(wm[0], wm[1], 1.2);
     }
     // Hay bales and cottonwoods
     const bale = new Builder();
@@ -664,7 +780,7 @@ const SCENERY = {
     }
     const post = new Builder(); post.add(new THREE.BoxGeometry(0.15, 1.2, 0.15), '#7a5a3c', 0, 0.6, 0); post.add(new THREE.BoxGeometry(0.06, 0.1, 2.0), '#8c6a48', 0, 0.9, 0); post.add(new THREE.BoxGeometry(0.06, 0.1, 2.0), '#8c6a48', 0, 0.5, 0);
     group.add(instanced(post.geometry(), shared.flat, posts));
-    farHills(ctx, '#a07d45', '#c49a58', 0.45);
+    farHills(ctx, '#a07d45', '#c49a58', 0.22, true);
   },
 
   campus(ctx) {
@@ -674,14 +790,15 @@ const SCENERY = {
     const halls = 8;
     for (let i = 0; i < halls; i++) {
       const a = (i / halls) * Math.PI * 2 + 0.2;
+      if (ctx.lmAngles.some((la) => Math.abs(Math.atan2(Math.sin(a - la), Math.cos(a - la))) < 0.45)) continue;
       const r = playR + 6 + R() * 8;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const m = hall(R, i).mesh(shared.flat);
       m.position.set(x, 0, z); m.rotation.y = -a - Math.PI / 2;
       group.add(m);
     }
-    // Fountain at the centre
-    {
+    // Fountain at the centre, unless a landmark stands there
+    if (!ctx.has('statue')) {
       const b = new Builder();
       b.add(new THREE.CylinderGeometry(3, 3.2, 0.6, 12), '#d9d2c4', 0, 0.3, 0, { jitter: 0.08 });
       b.add(new THREE.CylinderGeometry(2.6, 2.6, 0.1, 12), '#4f8fb8', 0, 0.58, 0);
@@ -815,7 +932,7 @@ const SCENERY = {
       const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; return t;
     };
     const baseTex = winCanvas(false), litTex = winCanvas(true);
-    const towers = 34;
+    const towers = ctx.has('skyline') || ctx.has('gothicHall') ? 0 : 34;
     for (let i = 0; i < towers; i++) {
       const a = (i / towers) * Math.PI * 2 + R() * 0.1;
       if (Math.abs(Math.sin(a - 0.6)) < 0.32 && Math.cos(a - 0.6) > 0) continue; // the lake side stays open
@@ -836,7 +953,7 @@ const SCENERY = {
       group.add(lake);
     }
     // Hospital near the loop
-    const hs = ctx.tryPlace(ctx.R0 + 8, playR - 2, 7, 80, 4);
+    const hs = ctx.has('hospital') ? null : ctx.tryPlace(ctx.R0 + 8, playR - 2, 7, 80, 4);
     if (hs) {
       const [x, z, a] = hs, b = new Builder();
       b.add(new THREE.BoxGeometry(14, 9, 8), '#d9dde6', 0, 4.5, 0, { jitter: 0.04 });
