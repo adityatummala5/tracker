@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#14121a">
+  <title>Playable CV</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314121a'/%3E%3Cpath d='M16 6l7 10-7 10-7-10z' fill='%23ffd56b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="play/play.css">
+</head>
+<body>
+  <div id="game">
+    <canvas id="scene"></canvas>
+
+    <section id="title">
+      <div class="title-inner">
+        <div class="kicker">A playable CV</div>
+        <h1>Loading…</h1>
+        <p class="lead"></p>
+        <div class="chips"></div>
+        <button class="btn big" data-do="start">Start</button>
+        <div class="title-keys"><span><kbd>WASD</kbd> walk</span><span><kbd>Drag</kbd> look</span><span><kbd>E</kbd> open</span><span><kbd>Shift</kbd> run</span></div>
+        <a class="plain" href="./#/activities">Prefer reading? Open the plain CV</a>
+      </div>
+    </section>
+
+    <div id="hud">
+      <div id="progress"></div>
+      <div class="buttons">
+        <button data-do="profile" title="Profile (P)"><span class="ic">◉</span><span class="lb">Profile</span><kbd>P</kbd></button>
+        <button data-do="inventory" title="Medals (I)"><span class="ic">★</span><span class="lb">Medals <span class="n"></span></span><kbd>I</kbd></button>
+        <button data-do="map" title="Chapters (M)"><span class="ic">▦</span><span class="lb">Chapters</span><kbd>M</kbd></button>
+        <button data-do="mute" title="Sound" aria-label="Sound"><span class="ic snd">♪</span></button>
+        <button data-do="fullscreen" title="Full screen (F)" aria-label="Full screen"><span class="ic">⛶</span></button>
+        <a class="exit" href="./" title="Back to the tracker" aria-label="Back to the tracker">×</a>
+      </div>
+      <div id="guide"></div>
+      <div id="help"><span><kbd>WASD</kbd> Walk</span><span><kbd>Drag</kbd> Look</span><span><kbd>E</kbd> Open</span><span><kbd>Shift</kbd> Run</span><span class="tip">◆ follow the diamond · ★ find the medals</span></div>
+    </div>
+
+    <div id="intro"></div>
+    <div id="prompt"></div>
+    <button id="act-btn" aria-label="Open">E</button>
+    <div id="joy"><i></i></div>
+    <div id="toast"></div>
+    <div id="card"></div>
+    <div id="panel"></div>
+    <div id="fade"></div>
+  </div>
+  <noscript>This page needs JavaScript.</noscript>
+  <script type="module" src="play/main.js"></script>
+</body>
+</html>

@@ -66,7 +66,8 @@ function renderSidebar() {
   renderInto(sidebar, `
     <a class="brand" href="#/"><span class="logo">R</span><span class="brand-name">Research Tracker</span></a>
     <button class="search-btn" data-act="palette">${icon('search')}<span>Search</span><kbd>⌘K</kbd></button>
-    <nav>${NAV.map(([id, label, ic]) => `<a href="#/${id}" class="nav ${r === id ? 'on' : ''}" title="${label}" aria-label="${label}">${icon(ic)}<span>${label}</span>${counts[id] ? `<span class="nav-count">${counts[id]}</span>` : ''}</a>`).join('')}</nav>
+    <nav>${NAV.map(([id, label, ic]) => `<a href="#/${id}" class="nav ${r === id ? 'on' : ''}" title="${label}" aria-label="${label}">${icon(ic)}<span>${label}</span>${counts[id] ? `<span class="nav-count">${counts[id]}</span>` : ''}</a>`).join('')}
+      <a href="play.html" class="nav" title="Playable CV" aria-label="Playable CV">${icon('play')}<span>Playable CV</span></a></nav>
     <div class="side-foot">
       ${s.timer ? `<a class="side-timer" href="#/time">${icon('clock')}<span><b data-timer-clock>${fmtClock((Date.now() - new Date(s.timer.startedAt)) / 1000)}</b><span class="clamp1 small">${esc(projectTitle(s, s.timer.projectId) || 'Timer running')}</span></span></a>` : ''}
       ${syncBadge()}
