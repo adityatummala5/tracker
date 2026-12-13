@@ -82,7 +82,7 @@ const cam = { yaw: 0, pitch: 0.32, dist: 7.5, pos: new THREE.Vector3(), look: ne
 let world = null, chapterIdx = 0;
 let mode = 'title'; // title | play | card | panel | transition | mini
 let nearest = null; // { type: 'station'|'gate', obj }
-let started = false;
+let started = false, publicMode = false;
 let lastStepAt = 0;
 
 // ---------- input ----------
@@ -398,7 +398,7 @@ function panelHTML(which) {
           <span class="num">${pad(c.index + 1)}</span><span class="txt"><b>${esc(c.title)}</b><span>${esc(c.place)} · ${esc(c.years)}</span>
           <span class="bar"><i style="width:${pct}%"></i></span><span class="small">${v}/${c.stations.length} stops · ${h}/${c.honors.length} medals${c.index === chapterIdx ? ' · You are here' : ''}</span></span></button>`;
       }).join('')}</div>
-      <div class="panel-foot"><a class="btn ghost" href="./#/activities">Read the plain CV</a><button class="btn ghost" data-do="reset">Start over</button></div>`;
+      <div class="panel-foot">${publicMode ? '' : '<a class="btn ghost" href="./#/activities">Read the plain CV</a>'}<button class="btn ghost" data-do="reset">Start over</button></div>`;
   }
   // profile
   return `<div class="eyebrow">Profile</div><h3>${esc(cfg.name || 'About me')}</h3>
@@ -703,17 +703,26 @@ window.__play = { player, cam, goToChapter, interact, get world() { return world
 // ---------- boot ----------
 async function boot() {
   await Promise.race([Promise.all([document.fonts.load('400 40px "DM Serif Display"'), document.fonts.load('700 20px "Space Mono"')]), new Promise((r) => setTimeout(r, 1500))]);
-  if (!store.state || !store.state.activities?.length) {
-    ui.title.innerHTML = `<div class="title-inner"><div class="kicker">Playable CV</div><h1>Nothing to play yet</h1><p class="lead">Open the tracker on this device and connect it to GitHub first. This page reads the same data.</p><a class="btn big" href="./">Open the tracker</a></div>`;
+  // The owner's browser plays from the private tracker; everyone else plays the published public copy.
+  const own = store.state?.activities?.length && store.state.play ? store.state : null;
+  let state = own;
+  if (!state) {
+    try { const r = await fetch('play/public.json', { cache: 'no-cache' }); if (r.ok) state = await r.json(); } catch {}
+  }
+  if (!state?.activities?.length) {
+    ui.title.innerHTML = `<div class="title-inner"><div class="kicker">Playable CV</div><h1>Nothing to play yet</h1><p class="lead">Couldn't load the CV. Check your connection and reload.</p></div>`;
     return;
   }
-  book = buildChapters(store.state);
+  publicMode = !own;
+  if (publicMode) ui.root.classList.add('public');
+  book = buildChapters(state);
   if (!book.chapters.length) {
     ui.title.innerHTML = `<div class="title-inner"><h1>No activities with a location yet</h1><a class="btn big" href="./#/activities">Go to Activities</a></div>`;
     return;
   }
   const cfg = book.cfg;
   ui.title.querySelector('h1').textContent = cfg.name || 'Playable CV';
+  document.title = cfg.name ? `${cfg.name} · Playable CV` : 'Playable CV';
   ui.title.querySelector('.lead').textContent = `${cfg.tagline ? `${cfg.tagline} ` : ''}Walk through each chapter, open every stop, and find the medals.`;
   ui.title.querySelector('.chips').innerHTML = book.chapters.map((c) => `<span><b>${pad(c.index + 1)}</b> ${esc(c.title)}</span>`).join('');
   ui.title.querySelector('[data-do="start"]').textContent = progress.visited.length ? 'Continue' : 'Start';
@@ -727,9 +736,10 @@ async function boot() {
   avatar.g.position.copy(world.spawn);
   ui.root.classList.add('ready');
   // Refresh from GitHub quietly; rebuild only on the title screen so play isn't interrupted.
+  if (publicMode) return;
   if (store.isGitHub) store.pull({ silent: true }).catch(() => {});
   store.subscribe((kind) => {
-    if (kind !== 'data' || mode !== 'title') return;
+    if (kind !== 'data' || mode !== 'title' || !store.state?.play) return;
     book = buildChapters(store.state);
   });
 }

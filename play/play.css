@@ -258,3 +258,5 @@ a { color: var(--gold); }
 .fb-recent li { padding: 3px 0; }
 .fb-recent span { font: 400 11px/1 var(--mono); color: var(--dim); margin-left: 4px; }
 @media (max-width: 720px) { .fish-board { top: 60px; transform: none; max-height: 40vh; width: 60vw; } }
+
+#game.public .plain, #game.public .buttons .exit { display: none; }
